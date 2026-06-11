@@ -1,0 +1,781 @@
+// packages/database/prisma/schema.prisma
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// USERS & AUTH
+// ============================================================
+
+model User {
+  id                String    @id @default(cuid())
+  email             String    @unique
+  passwordHash      String?   // Null for OAuth-only users
+  firstName         String
+  lastName          String
+  phone             String?
+  avatar            String?
+  role              String    @default("CUSTOMER") // SUPER_ADMIN, ADMIN, SUPPORT_AGENT, CUSTOMER, AGENCY
+  status            String    @default("PENDING_VERIFICATION") // ACTIVE, SUSPENDED, PENDING_VERIFICATION
+  emailVerifiedAt   DateTime?
+  twoFactorEnabled  Boolean   @default(false)
+  twoFactorSecret   String?   // TOTP secret (encrypted)
+  timezone          String    @default("UTC")
+  locale            String    @default("en")
+  
+  // Agency-specific fields
+  agencyName        String?
+  agencyLogo        String?
+  
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime? // Soft delete
+  
+  // Relations
+  oauthAccounts     OAuthAccount[]
+  refreshTokens     RefreshToken[]
+  projects          Project[]
+  payments          Payment[]
+  subscriptions     Subscription[]
+  domains           Domain[]
+  licenses          License[]
+  apiKeys           ApiKey[]
+  tickets           SupportTicket[]
+  notifications     Notification[]
+  activityLogs      ActivityLog[]
+  
+  @@map("users")
+}
+
+model OAuthAccount {
+  id           String  @id @default(cuid())
+  userId       String
+  provider     String  // "google", "github"
+  providerId   String  // External user ID
+  accessToken  String?
+  refreshToken String?
+  
+  user         User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([provider, providerId])
+  @@map("oauth_accounts")
+}
+
+model RefreshToken {
+  id          String    @id @default(cuid())
+  userId      String
+  token       String    @unique // Hashed
+  userAgent   String?
+  ipAddress   String?
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  createdAt   DateTime  @default(now())
+  
+  @@map("refresh_tokens")
+}
+
+model EmailVerification {
+  id        String   @id @default(cuid())
+  email     String
+  token     String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  
+  createdAt DateTime @default(now())
+  
+  @@map("email_verifications")
+}
+
+model PasswordReset {
+  id        String   @id @default(cuid())
+  email     String
+  token     String   @unique // Hashed
+  expiresAt DateTime
+  usedAt    DateTime?
+  
+  createdAt DateTime @default(now())
+  
+  @@map("password_resets")
+}
+
+// ============================================================
+// TEMPLATES
+// ============================================================
+
+model Template {
+  id                  String   @id @default(cuid())
+  name                String
+  slug                String   @unique
+  description         String
+  longDescription     String?
+  thumbnail           String?  // Cloudflare R2 URL
+  previewImages       String   @default("[]") // JSON Array of image URLs
+  category            String   // "ecommerce", "lms", "crm", etc.
+  tags                String   @default("[]") // JSON Array of tags
+  
+  basePrice           Decimal  @default(0)
+  recommendedModuleIds String  @default("[]") // JSON Array of module IDs
+  
+  isActive            Boolean  @default(true)
+  isFeatured          Boolean  @default(false)
+  sortOrder           Int      @default(0)
+  
+  createdBy           String?  // Admin user ID
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  
+  // Relations
+  projects            Project[]
+  
+  @@map("templates")
+}
+
+// ============================================================
+// PLATFORM MODULES (The "Bricks")
+// ============================================================
+
+model PlatformModule {
+  id              String   @id @default(cuid())
+  moduleKey       String   @unique // "authentication", "payments", "wallet"
+  name            String
+  description     String
+  longDescription String?
+  icon            String?
+  thumbnail       String?
+  
+  version         String   @default("1.0.0")
+  category        String   // "core", "payment", "communication", "analytics"
+  subcategory     String?  // e.g. "checkout", "auth", "hosting"
+  tags            String   @default("[]") // JSON Array of strings
+  
+  price           Decimal  // One-time price
+  monthlyPrice    Decimal? // Optional recurring
+  
+  // Module capabilities
+  hasFrontend     Boolean  @default(true)
+  hasBackend      Boolean  @default(true)
+  hasDatabase     Boolean  @default(true)
+  
+  // Dependencies: JSON array of moduleKey strings
+  dependencies    String   @default("[]") // e.g., ["authentication"] for wallet module
+  conflictsWith   String   @default("[]") // Module keys that cannot coexist
+  
+  // Module files location in the repo
+  sourcePath      String?  // Path within /modules/ directory
+  
+  // Marketplace presentation
+  screenshots     String   @default("[]") // JSON array of image URLs
+  demoUrl         String?  // Live demo preview URL
+  
+  // Feature specification (JSON) — business logic, components, APIs, implementation
+  businessLogic   String   @default("{}")
+  frontendComponents String @default("[]")
+  backendServices String   @default("[]")
+  databaseSchema  String   @default("[]")
+  apis            String   @default("[]")
+  implementation  String   @default("{}")
+  
+  isPremiumService Boolean @default(false) // Domain, hosting, maintenance, etc.
+  isActive        Boolean  @default(true)
+  isFeatured      Boolean  @default(false)
+  sortOrder       Int      @default(0)
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  // Relations
+  projectModules  ProjectModule[]
+  
+  @@index([category])
+  @@index([isActive, isFeatured])
+  @@map("platform_modules")
+}
+
+// ============================================================
+// PROJECTS
+// ============================================================
+
+model Project {
+  id              String        @id @default(cuid())
+  userId          String
+  templateId      String?
+  
+  name            String
+  description     String?
+  slug            String        @unique // Used in URLs
+  status          String        @default("DRAFT") // DRAFT, PENDING_PAYMENT, BUILD_QUEUED, BUILDING, BUILD_FAILED, DEPLOYING, LIVE, SUSPENDED, ARCHIVED
+  
+  // Configuration stored as JSON string
+  config          String        @default("{}")
+  
+  // Pricing snapshot at time of purchase (JSON string)
+  pricingSnapshot String?
+  
+  // Versioning
+  currentVersion  Int           @default(1)
+  
+  // Timestamps
+  paidAt          DateTime?
+  buildStartedAt  DateTime?
+  builtAt         DateTime?
+  deployedAt      DateTime?
+  
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  deletedAt       DateTime?     // Soft delete
+  
+  // Relations
+  user            User          @relation(fields: [userId], references: [id])
+  template        Template?     @relation(fields: [templateId], references: [id])
+  modules         ProjectModule[]
+  versions        ProjectVersion[]
+  deployments     Deployment[]
+  licenses        License[]
+  buildJobs       BuildJob[]
+  payments        Payment[]
+  domains         Domain[]
+  maintenanceSubs MaintenanceSubscription[]
+  
+  @@map("projects")
+}
+
+model ProjectModule {
+  id             String         @id @default(cuid())
+  projectId      String
+  moduleId       String
+  
+  // Was this auto-added by dependency resolution?
+  isAutoAdded    Boolean        @default(false)
+  // Was this explicitly chosen by user?
+  isUserSelected Boolean        @default(true)
+  
+  // Configuration for this module in this project (JSON string)
+  config         String         @default("{}")
+  
+  installedAt    DateTime       @default(now())
+  
+  project        Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  module         PlatformModule @relation(fields: [moduleId], references: [id])
+  
+  @@unique([projectId, moduleId])
+  @@map("project_modules")
+}
+
+model ProjectVersion {
+  id          String   @id @default(cuid())
+  projectId   String
+  version     Int
+  description String?  // "Added Chat module", "Upgraded to v2.0"
+  
+  // Snapshot of modules at this version (JSON string array)
+  moduleIds   String   @default("[]")
+  
+  // Build artifact reference
+  artifactUrl String?  // Cloudflare R2 URL to source code ZIP
+  
+  createdAt   DateTime @default(now())
+  
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  
+  @@unique([projectId, version])
+  @@map("project_versions")
+}
+
+// ============================================================
+// PRICING
+// ============================================================
+
+model PricingRule {
+  id           String   @id @default(cuid())
+  ruleKey      String   @unique // "assembly_fee", "tax_rate_in", "domain_margin"
+  name         String
+  description  String?
+  value        Decimal
+  isPercentage Boolean  @default(false)
+  currency     String   @default("USD")
+  isActive     Boolean  @default(true)
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  
+  @@map("pricing_rules")
+}
+
+model Coupon {
+  id               String    @id @default(cuid())
+  code             String    @unique
+  description      String?
+  
+  discountType     String    // "FLAT" or "PERCENTAGE"
+  discountValue    Decimal
+  maxUsageCount    Int?      // null = unlimited
+  usageCount       Int       @default(0)
+  maxUsagePerUser  Int       @default(1)
+  
+  minimumOrderValue Decimal?
+  
+  validFrom        DateTime
+  validUntil       DateTime?
+  
+  isActive         Boolean   @default(true)
+  
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  
+  // Relations
+  payments         Payment[]
+  
+  @@map("coupons")
+}
+
+// ============================================================
+// PAYMENTS & BILLING
+// ============================================================
+
+model Payment {
+  id                String        @id @default(cuid())
+  userId            String
+  projectId         String?
+  couponId          String?
+  
+  amount            Decimal
+  currency          String        @default("USD")
+  
+  provider          String        // STRIPE, RAZORPAY, MANUAL
+  providerPaymentId String?       @unique // Stripe/Razorpay payment ID
+  providerOrderId   String?       // Stripe PaymentIntent / Razorpay Order ID
+  
+  status            String        @default("PENDING") // PENDING, COMPLETED, FAILED, REFUNDED, PARTIALLY_REFUNDED
+  
+  // Breakdown for invoice (JSON string)
+  breakdown         String
+  
+  invoiceUrl        String?
+  receiptUrl        String?
+  
+  failureReason     String?
+  refundedAmount    Decimal?
+  refundedAt        DateTime?
+  
+  metadata          String        @default("{}") // JSON string
+  
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  
+  user              User          @relation(fields: [userId], references: [id])
+  project           Project?      @relation(fields: [projectId], references: [id])
+  coupon            Coupon?       @relation(fields: [couponId], references: [id])
+  
+  @@map("payments")
+}
+
+model Subscription {
+  id                   String      @id @default(cuid())
+  userId               String
+  planId               String
+  
+  status               String      // "active", "past_due", "cancelled", "trialing"
+  billingType          String      // ONE_TIME, MONTHLY, YEARLY, USAGE_BASED
+  
+  providerSubscriptionId String?   @unique // Stripe subscription ID
+  
+  currentPeriodStart   DateTime
+  currentPeriodEnd     DateTime
+  cancelAtPeriodEnd    Boolean     @default(false)
+  cancelledAt          DateTime?
+  trialEndsAt          DateTime?
+  
+  // What this subscription covers
+  projectId            String?     // If project-specific
+  featureType          String      // "hosting", "maintenance", "module"
+  featureId            String?     // ID of the related entity
+  
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
+  
+  user                 User        @relation(fields: [userId], references: [id])
+  plan                 SubscriptionPlan @relation(fields: [planId], references: [id])
+  
+  @@map("subscriptions")
+}
+
+model SubscriptionPlan {
+  id            String      @id @default(cuid())
+  name          String      // "Starter Hosting", "Gold Maintenance"
+  description   String?
+  type          String      // "hosting", "maintenance"
+  
+  price         Decimal
+  billingType   String      // ONE_TIME, MONTHLY, YEARLY, USAGE_BASED
+  currency      String      @default("USD")
+  
+  // Features stored as JSON string
+  features      String
+  
+  isActive      Boolean     @default(true)
+  sortOrder     Int         @default(0)
+  
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  
+  subscriptions Subscription[]
+  
+  @@map("subscription_plans")
+}
+
+// ============================================================
+// BUILD & DEPLOYMENT
+// ============================================================
+
+model BuildJob {
+  id           String      @id @default(cuid())
+  projectId    String
+  versionId    String?
+  
+  status       String      @default("QUEUED") // QUEUED, PROCESSING, SUCCESS, FAILED
+  
+  // Ordered list of build steps with statuses (JSON string)
+  steps        String      @default("[]")
+  
+  logs         String?
+  errorMessage String?
+  
+  startedAt    DateTime?
+  completedAt  DateTime?
+  
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  
+  project      Project     @relation(fields: [projectId], references: [id])
+  
+  @@map("build_jobs")
+}
+
+model Deployment {
+  id              String           @id @default(cuid())
+  projectId       String
+  buildJobId      String?
+  
+  status          String           @default("QUEUED") // QUEUED, PROVISIONING, DEPLOYING, LIVE, FAILED, ROLLED_BACK
+  environment     String           @default("production") // "staging", "production"
+  
+  // Infrastructure details
+  provider        String           // "hetzner", "aws", "digitalocean"
+  region          String           // "eu-central", "us-east-1"
+  serverIp        String?
+  serverName      String?
+  
+  // URLs
+  deploymentUrl   String?          // Platform subdomain: project.webmake.app
+  customDomain    String?
+  
+  // Resource usage (JSON string)
+  resourcesJson   String           @default("{}")
+  
+  logs            String?
+  errorMessage    String?
+  
+  deployedAt      DateTime?
+  lastHealthCheck DateTime?
+  
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  
+  project         Project          @relation(fields: [projectId], references: [id])
+  
+  @@map("deployments")
+}
+
+// ============================================================
+// DOMAINS
+// ============================================================
+
+model Domain {
+  id             String       @id @default(cuid())
+  userId         String
+  projectId      String?
+  
+  domainName     String       @unique
+  registrar      String?      // "cloudflare", "namecheap"
+  registrarId    String?      // External ID at registrar
+  
+  status         String       @default("PENDING") // PENDING, ACTIVE, EXPIRED, TRANSFERRED
+  
+  // Pricing
+  purchasePrice  Decimal?
+  renewalPrice   Decimal?
+  
+  expiresAt      DateTime?
+  autoRenew      Boolean      @default(true)
+  
+  // DNS configuration (JSON string)
+  nameservers    String       @default("[]")
+  dnsRecords     String       @default("[]")
+  sslConfigured  Boolean      @default(false)
+  
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  
+  user           User         @relation(fields: [userId], references: [id])
+  project        Project?     @relation(fields: [projectId], references: [id])
+  
+  @@map("domains")
+}
+
+// ============================================================
+// LICENSES
+// ============================================================
+
+model License {
+  id          String      @id @default(cuid())
+  userId      String
+  projectId   String
+  
+  type        String      // HOSTED, DEVELOPER, AGENCY, ENTERPRISE
+  licenseKey  String      @unique @default(cuid())
+  
+  // Source code delivery
+  sourceCodeUrl  String?  // Cloudflare R2 signed URL
+  deliveredAt    DateTime?
+  
+  expiresAt   DateTime?   // Null = perpetual
+  isActive    Boolean     @default(true)
+  
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  
+  user        User        @relation(fields: [userId], references: [id])
+  project     Project     @relation(fields: [projectId], references: [id])
+  
+  @@map("licenses")
+}
+
+// ============================================================
+// MAINTENANCE
+// ============================================================
+
+model MaintenanceSubscription {
+  id          String          @id @default(cuid())
+  projectId   String
+  
+  plan        String          // BRONZE, SILVER, GOLD, ENTERPRISE
+  
+  isActive    Boolean         @default(true)
+  startedAt   DateTime        @default(now())
+  expiresAt   DateTime?
+  
+  // Last maintenance activities
+  lastBackup  DateTime?
+  lastSecurityScan DateTime?
+  lastUpdate  DateTime?
+  
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  
+  project     Project         @relation(fields: [projectId], references: [id])
+  
+  @@map("maintenance_subscriptions")
+}
+
+// ============================================================
+// SUPPORT
+// ============================================================
+
+model SupportTicket {
+  id          String         @id @default(cuid())
+  userId      String
+  projectId   String?
+  
+  subject     String
+  status      String         @default("OPEN") // OPEN, IN_PROGRESS, WAITING_CUSTOMER, RESOLVED, CLOSED
+  priority    String         @default("MEDIUM") // LOW, MEDIUM, HIGH, CRITICAL
+  
+  // First message / description
+  description String
+  
+  assignedTo  String?        // Admin/Support user ID
+  
+  resolvedAt  DateTime?
+  closedAt    DateTime?
+  
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  
+  user        User           @relation(fields: [userId], references: [id])
+  messages    TicketMessage[]
+  
+  @@map("support_tickets")
+}
+
+model TicketMessage {
+  id          String       @id @default(cuid())
+  ticketId    String
+  senderId    String       // User ID (customer or support agent)
+  senderRole  String       // SUPER_ADMIN, ADMIN, SUPPORT_AGENT, CUSTOMER, AGENCY
+  
+  content     String
+  attachments String       @default("[]") // JSON string array
+  
+  isInternal  Boolean      @default(false) // Internal notes
+  
+  createdAt   DateTime     @default(now())
+  
+  ticket      SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  
+  @@map("ticket_messages")
+}
+
+// ============================================================
+// NOTIFICATIONS
+// ============================================================
+
+model Notification {
+  id         String           @id @default(cuid())
+  userId     String
+  
+  type       String           // BUILD_COMPLETE, BUILD_FAILED, etc.
+  title      String
+  body       String
+  
+  // Deep link
+  actionUrl  String?
+  
+  isRead     Boolean          @default(false)
+  readAt     DateTime?
+  
+  // Email delivery
+  emailSent  Boolean          @default(false)
+  emailSentAt DateTime?
+  
+  createdAt  DateTime         @default(now())
+  
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@map("notifications")
+}
+
+// ============================================================
+// API KEYS
+// ============================================================
+
+model ApiKey {
+  id          String    @id @default(cuid())
+  userId      String
+  
+  name        String    // "My Integration Key"
+  keyHash     String    @unique // SHA-256 hash of actual key
+  keyPrefix   String    // First 8 chars for display: "wm_12345..."
+  
+  scopes      String    @default("[]") // JSON string array
+  
+  lastUsedAt  DateTime?
+  expiresAt   DateTime?
+  
+  isActive    Boolean   @default(true)
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@map("api_keys")
+}
+
+// ============================================================
+// FEATURE FLAGS
+// ============================================================
+
+model FeatureFlag {
+  id          String   @id @default(cuid())
+  key         String   @unique // "ai_recommendations", "agency_mode"
+  name        String
+  description String?
+  isEnabled   Boolean  @default(false)
+  
+  // Target specific roles or user IDs (JSON string arrays)
+  targetRoles String   @default("[]")
+  targetUserIds String  @default("[]")
+  
+  updatedAt   DateTime @updatedAt
+  
+  @@map("feature_flags")
+}
+
+// ============================================================
+// AUDIT & ACTIVITY LOGS
+// ============================================================
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  
+  actorId    String?  // User who performed action (null = system)
+  actorRole  String?
+  action     String   // "user.login", "project.created", "payment.completed"
+  resource   String   // "user", "project", "payment"
+  resourceId String?
+  
+  // Before/after state for changes (JSON strings)
+  before     String?
+  after      String?
+  
+  ipAddress  String?
+  userAgent  String?
+  
+  createdAt  DateTime @default(now())
+  
+  @@index([actorId])
+  @@index([resource, resourceId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model ActivityLog {
+  id          String   @id @default(cuid())
+  userId      String
+  
+  action      String   // Human readable: "Created project 'My App'"
+  entityType  String?  // "project", "payment"
+  entityId    String?
+  
+  metadata    String   @default("{}") // JSON string
+  
+  createdAt   DateTime @default(now())
+  
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([userId])
+  @@map("activity_logs")
+}
+
+// ============================================================
+// ANALYTICS
+// ============================================================
+
+model AnalyticsEvent {
+  id         String   @id @default(cuid())
+  
+  eventName  String   // "page_view", "module_selected", "checkout_started"
+  userId     String?
+  sessionId  String?
+  
+  properties String   @default("{}") // JSON string
+  
+  ipAddress  String?
+  userAgent  String?
+  referrer   String?
+  
+  createdAt  DateTime @default(now())
+  
+  @@index([eventName, createdAt])
+  @@index([userId])
+  @@map("analytics_events")
+}

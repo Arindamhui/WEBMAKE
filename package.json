@@ -1,0 +1,30 @@
+{
+  "name": "WEBMAKE",
+  "private": true,
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "format": "prettier --write \"**/*.{ts,tsx,md}\"",
+    "check-types": "turbo run check-types",
+    "db:generate": "npm run db:generate --workspace=@repo/database",
+    "db:migrate": "npm run db:migrate --workspace=@repo/database",
+    "db:push": "npm run db:push --workspace=@repo/database",
+    "db:seed": "npm run db:seed --workspace=@repo/database",
+    "db:studio": "npm run db:studio --workspace=@repo/database",
+    "postinstall": "npm run db:generate"
+  },
+  "devDependencies": {
+    "prettier": "^3.7.4",
+    "turbo": "^2.9.18",
+    "typescript": "5.9.2"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "packageManager": "npm@11.13.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}

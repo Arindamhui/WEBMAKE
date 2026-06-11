@@ -1,0 +1,73 @@
+{
+  "$schema": "../../docs/schemas/module-manifest.schema.json",
+  "moduleKey": "example-module",
+  "name": "Example Module",
+  "description": "Short description for the marketplace listing.",
+  "longDescription": "Detailed description explaining what this module does and when to use it.",
+  "version": "1.0.0",
+  "category": "core",
+  "subcategory": "example",
+  "tags": ["example", "template"],
+  "price": 0,
+  "monthlyPrice": null,
+  "hasFrontend": true,
+  "hasBackend": true,
+  "hasDatabase": true,
+  "dependencies": ["authentication"],
+  "conflictsWith": [],
+  "isPremiumService": false,
+  "screenshots": [],
+  "demoUrl": null,
+  "businessLogic": {
+    "summary": "One-sentence summary of core behavior.",
+    "rules": [
+      "Business rule 1",
+      "Business rule 2"
+    ],
+    "workflows": ["Step 1 → Step 2 → Step 3"],
+    "permissions": ["resource.read", "resource.write"]
+  },
+  "frontendComponents": [
+    {
+      "name": "ExampleComponent",
+      "path": "frontend/ExampleComponent.tsx",
+      "description": "What this component renders"
+    }
+  ],
+  "backendServices": [
+    {
+      "name": "ExampleService",
+      "path": "backend/example.service.ts",
+      "description": "What this service handles"
+    }
+  ],
+  "databaseTables": [
+    {
+      "name": "example_table",
+      "description": "What this table stores",
+      "fields": ["id", "name", "createdAt"]
+    }
+  ],
+  "apis": [
+    {
+      "method": "GET",
+      "path": "/api/v1/example",
+      "description": "List examples",
+      "auth": false
+    }
+  ],
+  "implementation": {
+    "techStack": ["Next.js 15", "NestJS", "Prisma"],
+    "envVars": ["EXAMPLE_API_KEY"],
+    "thirdPartyIntegrations": [],
+    "notes": ["Implementation notes for build engine"]
+  },
+  "routes": {
+    "frontend": ["/example"],
+    "admin": ["/admin/example"]
+  },
+  "configSchema": {
+    "maxItems": { "type": "number", "default": 100 },
+    "enableFeature": { "type": "boolean", "default": true }
+  }
+}
